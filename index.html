@@ -45,6 +45,8 @@
         <svg class="caret" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
       </button>
       <div class="dropdown-menu" hidden>
+        <button id="menuImportGuests">Import guest list (paste)</button>
+        <hr>
         <button id="menuExportJson">Export layout (JSON)</button>
         <button id="menuImportJson">Import layout (JSON)</button>
         <button id="menuExportCsv">Export guest list (CSV)</button>
@@ -65,6 +67,7 @@
       <button class="zoom-btn" id="btnZoomIn" aria-label="Zoom in">+</button>
       <button class="zoom-btn" id="btnZoomOut" aria-label="Zoom out">−</button>
     </div>
+    <div class="scale-note">1 grid square = 2.5 ft</div>
   </div>
 
   <aside class="sidebar">
@@ -94,6 +97,21 @@
       <button class="chip-btn" data-fixture="bar">Bar</button>
     </div>
 
+    <h2 class="sidebar-heading">Guests · <span id="benchCount">0</span> unseated</h2>
+    <p class="sidebar-hint">Select guests, then click an empty seat to place them</p>
+    <div class="bench-actions">
+      <button class="btn btn-sm" id="btnPasteList">Paste guest list</button>
+      <button class="btn btn-sm" id="btnAutoSeat">Auto-seat</button>
+      <button class="btn btn-sm btn-primary" id="btnGroupSel" hidden>Group selected</button>
+    </div>
+    <div id="bench" class="bench"></div>
+
+    <div id="groupsWrap" hidden>
+      <h2 class="sidebar-heading">Groups (<span id="groupCount">0</span>)</h2>
+      <p class="sidebar-hint">Grouped guests should sit at the same table</p>
+      <div id="groupList" class="group-list"></div>
+    </div>
+
     <h2 class="sidebar-heading">Tables (<span id="tableCount">0</span>)</h2>
     <p class="sidebar-hint">Click to select and edit</p>
 
@@ -115,9 +133,26 @@
       <option value="GF">Gluten-free (GF)</option>
     </select>
   </div>
+  <div class="pop-row">
+    <select id="popGroup" aria-label="Guest group" style="flex:1"></select>
+  </div>
   <div class="pop-actions">
-    <button class="btn btn-danger" id="popRemove">Remove</button>
+    <button class="btn btn-danger" id="popRemove">Unseat</button>
     <button class="btn btn-primary" id="popSave">Save</button>
+  </div>
+</div>
+<datalist id="benchNames"></datalist>
+
+<div class="modal-overlay" id="guestModal" hidden>
+  <div class="modal">
+    <h3>Import guest list</h3>
+    <p>One guest per line — paste straight from your spreadsheet or notes app.
+       They'll appear as unseated guests you can place on any table.</p>
+    <textarea id="guestPaste" rows="10" placeholder="Aunt Sarah&#10;Uncle John&#10;Cousin Emma&#10;…"></textarea>
+    <div class="modal-actions">
+      <button class="btn" id="guestCancel">Cancel</button>
+      <button class="btn btn-primary" id="guestAdd">Add guests</button>
+    </div>
   </div>
 </div>
 
