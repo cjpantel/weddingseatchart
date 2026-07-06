@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Free Wedding Seating — Seating Chart Planner</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><circle cx='50' cy='50' r='40' fill='%232f6f5f'/><circle cx='50' cy='50' r='14' fill='%23f6efe2'/></svg>">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+
+<header class="topbar">
+  <div class="brand">
+    <svg class="brand-icon" viewBox="0 0 40 40" aria-hidden="true">
+      <rect width="40" height="40" rx="9" fill="#2f6f5f"/>
+      <circle cx="20" cy="20" r="4.2" fill="#f6efe2"/>
+      <g fill="none" stroke="#f6efe2" stroke-width="2.4">
+        <circle cx="20" cy="9.5" r="3.4"/><circle cx="30.5" cy="20" r="3.4"/>
+        <circle cx="20" cy="30.5" r="3.4"/><circle cx="9.5" cy="20" r="3.4"/>
+        <circle cx="27.5" cy="12.5" r="3.4"/><circle cx="27.5" cy="27.5" r="3.4"/>
+        <circle cx="12.5" cy="27.5" r="3.4"/><circle cx="12.5" cy="12.5" r="3.4"/>
+      </g>
+    </svg>
+    <h1>Free Wedding Seating</h1>
+  </div>
+
+  <div class="stats" id="stats">
+    <span id="statTables">0 tables</span><i>•</i>
+    <span id="statGuests">0 guests</span><i>•</i>
+    <span id="statSeats">0 seats</span>
+  </div>
+
+  <div class="topbar-actions">
+    <div class="btn-group">
+      <button class="btn icon-btn" id="btnUndo" title="Undo (Ctrl+Z)" aria-label="Undo">
+        <svg viewBox="0 0 24 24"><path d="M9 14 4 9l5-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M4 9h10a6 6 0 0 1 0 12h-3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+      </button>
+      <button class="btn icon-btn" id="btnRedo" title="Redo (Ctrl+Shift+Z)" aria-label="Redo">
+        <svg viewBox="0 0 24 24"><path d="m15 14 5-5-5-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M20 9H10a6 6 0 0 0 0 12h3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+      </button>
+    </div>
+
+    <div class="dropdown" id="ioDropdown">
+      <button class="btn" id="btnIO">Import / Export
+        <svg class="caret" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </button>
+      <div class="dropdown-menu" hidden>
+        <button id="menuExportJson">Export layout (JSON)</button>
+        <button id="menuImportJson">Import layout (JSON)</button>
+        <button id="menuExportCsv">Export guest list (CSV)</button>
+        <hr>
+        <button id="menuSample">Load sample layout</button>
+      </div>
+    </div>
+
+    <button class="btn btn-primary" id="btnShare">Save &amp; Share</button>
+    <button class="btn btn-danger" id="btnClear">Clear</button>
+  </div>
+</header>
+
+<main class="layout">
+  <div class="viewport" id="viewport">
+    <div class="world" id="world"></div>
+    <div class="zoom-controls">
+      <button class="zoom-btn" id="btnZoomIn" aria-label="Zoom in">+</button>
+      <button class="zoom-btn" id="btnZoomOut" aria-label="Zoom out">−</button>
+    </div>
+  </div>
+
+  <aside class="sidebar">
+    <div class="shape-grid">
+      <button class="shape-card" data-shape="round">
+        <svg viewBox="0 0 56 44"><circle cx="28" cy="22" r="17" fill="none" stroke="#2f6f5f" stroke-width="2.5"/></svg>
+        <strong>Round</strong><small>8 seats</small>
+      </button>
+      <button class="shape-card" data-shape="long">
+        <svg viewBox="0 0 56 44"><rect x="8" y="12" width="40" height="20" rx="3" fill="none" stroke="#2f6f5f" stroke-width="2.5"/></svg>
+        <strong>Long</strong><small>Banquet · 8 seats</small>
+      </button>
+      <button class="shape-card" data-shape="square">
+        <svg viewBox="0 0 56 44"><rect x="13" y="7" width="30" height="30" rx="4" fill="none" stroke="#2f6f5f" stroke-width="2.5"/></svg>
+        <strong>Square</strong><small>4 seats</small>
+      </button>
+      <button class="shape-card" data-shape="oval">
+        <svg viewBox="0 0 56 44"><ellipse cx="28" cy="22" rx="20" ry="12" fill="none" stroke="#2f6f5f" stroke-width="2.5"/></svg>
+        <strong>Oval</strong><small>8 seats</small>
+      </button>
+    </div>
+
+    <div class="fixture-row">
+      <span class="fixture-row-label">Venue:</span>
+      <button class="chip-btn" data-fixture="dance">Dance Floor</button>
+      <button class="chip-btn" data-fixture="dj">DJ Booth</button>
+      <button class="chip-btn" data-fixture="bar">Bar</button>
+    </div>
+
+    <h2 class="sidebar-heading">Tables (<span id="tableCount">0</span>)</h2>
+    <p class="sidebar-hint">Click to select and edit</p>
+
+    <div id="editPanel"></div>
+    <div id="tableList" class="table-list"></div>
+  </aside>
+</main>
+
+<div class="popover" id="seatPopover" hidden>
+  <label class="pop-field">Guest name
+    <input type="text" id="popName" placeholder="e.g. Aunt Sarah" autocomplete="off">
+  </label>
+  <div class="pop-row">
+    <label class="pop-check"><input type="checkbox" id="popKid"> Child</label>
+    <select id="popDiet" aria-label="Dietary preference">
+      <option value="">No dietary note</option>
+      <option value="V">Vegetarian (V)</option>
+      <option value="VG">Vegan (VG)</option>
+      <option value="GF">Gluten-free (GF)</option>
+    </select>
+  </div>
+  <div class="pop-actions">
+    <button class="btn btn-danger" id="popRemove">Remove</button>
+    <button class="btn btn-primary" id="popSave">Save</button>
+  </div>
+</div>
+
+<input type="file" id="importFile" accept="application/json,.json" hidden>
+<div class="toast" id="toast" hidden></div>
+
+<script src="app.js"></script>
+</body>
+</html>
