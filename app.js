@@ -8,30 +8,35 @@ const WORLD_H = 1150;
 const SEAT_PAD = 24;   // distance from table edge to seat center, px
 const PX_PER_FT = 20;  // world scale: 50px grid square = 2.5 ft
 
-// default footprint in feet per shape (round/oval use wft as the driving size)
+const SHAPES = ["round", "long", "square", "oval"];
+// fallback footprints (feet) for shapes when importing legacy layouts
 const SHAPE_DEFAULTS = {
   round:  { seats: 8, wft: 5.5, hft: 5.5 },
   long:   { seats: 8, wft: 8,   hft: 3   },
   square: { seats: 4, wft: 4.5, hft: 4.5 },
   oval:   { seats: 8, wft: 8.5, hft: 5.5 },
 };
-const OVAL_RATIO = 5.5 / 8.5;
 
 const FIXTURE_DEFAULTS = {
-  dance: { label: "Dance Floor", wft: 13,  hft: 9.5 },
-  dj:    { label: "DJ Booth",    wft: 6.5, hft: 2.6 },
-  bar:   { label: "Bar",         wft: 7.5, hft: 2.8 },
+  dance:  { label: "Dance Floor", wft: 13,  hft: 9.5 },
+  dj:     { label: "DJ Booth",    wft: 6.5, hft: 2.6 },
+  bar:    { label: "Bar",         wft: 7.5, hft: 2.8 },
+  custom: { label: "Custom",      wft: 6,   hft: 4   },
 };
 
 const GROUP_COLORS = ["#8e5bbf", "#c2588f", "#3f7fc1", "#c98a2e",
                       "#4aa3a2", "#b0553b", "#5b7f3b", "#7a6bd6"];
 
 // ---------- State ----------
+// state = { tables, fixtures, people, groups, presets }
+// - people is the master guest list; table seats hold person ids (or null)
+// - a person not referenced by any seat is "unseated"
 
-let state = null;          // { tables, fixtures, unseated, groups }
+let state = null;
 let view = { x: 0, y: 0, z: 1 };
 let selected = null;       // { kind: 'table'|'fixture', id }
-let benchSel = new Set();  // indices into state.unseated (UI-only)
+let benchSel = new Set();  // person ids selected in the guest list (UI-only)
+let clipboard = null;      // { kind, data } from Ctrl+C / Duplicate
 let undoStack = [];
 let redoStack = [];
 let idSeq = 1;
@@ -44,15 +49,32 @@ function uid() { return "n" + (idSeq++) + "_" + Math.random().toString(36).slice
 function clamp(v, min, max) { return Math.min(max, Math.max(min, v)); }
 function rand(min, max) { return min + Math.random() * (max - min); }
 
-function guest(name, opts = {}) {
-  return { name, kid: !!opts.kid, diet: opts.diet || "", gid: opts.gid || "" };
+function person(name, opts = {}) {
+  return { id: uid(), name, kid: !!opts.kid, diet: opts.diet || "", gid: opts.gid || "" };
+}
+
+function defaultPresets() {
+  return [
+    { id: uid(), name: "Round",  shape: "round",  seats: 8, wft: 5.5, hft: 5.5 },
+    { id: uid(), name: "Long",   shape: "long",   seats: 8, wft: 8,   hft: 3   },
+    { id: uid(), name: "Square", shape: "square", seats: 4, wft: 4.5, hft: 4.5 },
+    { id: uid(), name: "Oval",   shape: "oval",   seats: 8, wft: 8.5, hft: 5.5 },
+  ];
 }
 
 function makeTable(shape, x, y, name, seats) {
   const d = SHAPE_DEFAULTS[shape];
   return { id: uid(), name: name || nextTableName(), shape, x, y,
            seats: seats || d.seats, wft: d.wft, hft: d.hft,
+           rot: 0, flipX: false, flipY: false,
            guests: Array.from({ length: seats || d.seats }, () => null) };
+}
+
+function makeTableFromPreset(p, x, y) {
+  return { id: uid(), name: nextTableName(), shape: p.shape, x, y,
+           seats: p.seats, wft: p.wft, hft: p.hft,
+           rot: 0, flipX: false, flipY: false,
+           guests: Array.from({ length: p.seats }, () => null) };
 }
 
 function nextTableName() {
@@ -63,9 +85,10 @@ function nextTableName() {
   }
 }
 
-function makeFixture(type, x, y) {
+function makeFixture(type, x, y, label) {
   const d = FIXTURE_DEFAULTS[type];
-  return { id: uid(), type, label: d.label, x, y, wft: d.wft, hft: d.hft };
+  return { id: uid(), type, label: label || d.label, x, y,
+           wft: d.wft, hft: d.hft, rot: 0 };
 }
 
 function emptyState() {
@@ -76,55 +99,45 @@ function emptyState() {
       makeFixture("dj", 330, 470),
       makeFixture("bar", 1420, 210),
     ],
-    unseated: [],
+    people: [],
     groups: [],
+    presets: defaultPresets(),
   };
 }
 
 function sampleState() {
-  const s = { tables: [], fixtures: [], unseated: [], groups: [] };
+  const s = { tables: [], fixtures: [], people: [], groups: [], presets: defaultPresets() };
+  const P = (name, opts) => { const p = person(name, opts); s.people.push(p); return p.id; };
 
   const gGrand = { id: uid(), name: "Grandparents", color: GROUP_COLORS[0] };
   s.groups.push(gGrand);
 
   const head = makeTable("square", 850, 250, "Head Table", 6);
   head.wft = head.hft = 6;
-  head.guests = [
-    guest("Bride"), guest("Groom"), guest("Best Man"),
-    guest("Maid of Honor"), guest("Bridesmaid"), guest("Groomsman"),
-  ];
+  head.guests = [P("Bride"), P("Groom"), P("Best Man"),
+                 P("Maid of Honor"), P("Bridesmaid"), P("Groomsman")];
 
   const fam1 = makeTable("round", 430, 620, "Family 1", 8);
-  fam1.guests = [
-    guest("Mom (Bride)"), guest("Dad (Bride)"),
-    guest("Grandma", { diet: "GF", gid: gGrand.id }),
-    guest("Grandpa", { gid: gGrand.id }),
-    null, guest("Aunt Sarah"), guest("Uncle John"), null,
-  ];
+  fam1.guests = [P("Mom (Bride)"), P("Dad (Bride)"),
+                 P("Grandma", { diet: "GF", gid: gGrand.id }),
+                 P("Grandpa", { gid: gGrand.id }),
+                 null, P("Aunt Sarah"), P("Uncle John"), null];
 
   const fam2 = makeTable("round", 850, 615, "Family 2", 8);
-  fam2.guests = [
-    guest("Mom (Groom)"), guest("Dad (Groom)"), guest("Sister"),
-    guest("Brother"), null, guest("Cousin Emma"), guest("Cousin Jack"), null,
-  ];
+  fam2.guests = [P("Mom (Groom)"), P("Dad (Groom)"), P("Sister"),
+                 P("Brother"), null, P("Cousin Emma"), P("Cousin Jack"), null];
 
   const friends = makeTable("round", 1270, 615, "Friends", 8);
-  friends.guests = [
-    guest("Alice", { diet: "V" }), guest("Bob"), guest("Charlie"),
-    guest("Diana", { diet: "VG" }), null, guest("Eve"), guest("Frank"), null,
-  ];
+  friends.guests = [P("Alice", { diet: "V" }), P("Bob"), P("Charlie"),
+                    P("Diana", { diet: "VG" }), null, P("Eve"), P("Frank"), null];
 
   const work = makeTable("round", 640, 880, "Colleagues", 8);
-  work.guests = [
-    guest("Manager Mike"), guest("Team Lead Lisa"), guest("Developer Dan"),
-    null, guest("Designer Dee"), null, null, null,
-  ];
+  work.guests = [P("Manager Mike"), P("Team Lead Lisa"), P("Developer Dan"),
+                 null, P("Designer Dee"), null, null, null];
 
   const kids = makeTable("round", 1010, 870, "Kids Table", 6);
-  kids.guests = [
-    guest("Tommy", { kid: true }), guest("Sophie", { kid: true }),
-    guest("Max", { kid: true }), guest("Lily", { kid: true }), null, null,
-  ];
+  kids.guests = [P("Tommy", { kid: true }), P("Sophie", { kid: true }),
+                 P("Max", { kid: true }), P("Lily", { kid: true }), null, null];
 
   s.tables = [head, fam1, fam2, friends, work, kids];
   s.fixtures = [
@@ -132,9 +145,30 @@ function sampleState() {
     makeFixture("dj", 330, 470),
     makeFixture("bar", 1420, 210),
   ];
-  s.unseated = [guest("Cousin Rita"), guest("Plus One")];
+  P("Cousin Rita");
+  P("Plus One");
   return s;
 }
+
+// ---------- People helpers ----------
+
+function personById(pid) { return state.people.find(p => p.id === pid) || null; }
+
+// map of personId -> table they sit at
+function seatedMap() {
+  const m = new Map();
+  for (const t of state.tables) {
+    for (const pid of t.guests) if (pid) m.set(pid, t);
+  }
+  return m;
+}
+
+function unseatedPeople() {
+  const m = seatedMap();
+  return state.people.filter(p => !m.has(p.id));
+}
+
+function chipLabel(p) { return p.name + (p.diet ? " · " + p.diet : ""); }
 
 // ---------- Undo / redo / persistence ----------
 
@@ -176,7 +210,7 @@ function save() {
 
 function normalizeState(raw) {
   if (!raw || typeof raw !== "object") return null;
-  const s = { tables: [], fixtures: [], unseated: [], groups: [] };
+  const s = { tables: [], fixtures: [], people: [], groups: [], presets: [] };
 
   for (const g of Array.isArray(raw.groups) ? raw.groups : []) {
     if (!g || typeof g.name !== "string" || !g.name.trim()) continue;
@@ -184,43 +218,70 @@ function normalizeState(raw) {
                     color: /^#[0-9a-fA-F]{6}$/.test(g.color || "") ? g.color : GROUP_COLORS[s.groups.length % GROUP_COLORS.length] });
   }
   const gids = new Set(s.groups.map(g => g.id));
-  const cleanGuest = (g) => {
-    if (!g || typeof g.name !== "string" || !g.name.trim()) return null;
-    return guest(g.name.trim().slice(0, 60), {
-      kid: !!g.kid,
-      diet: ["V", "VG", "GF"].includes(g.diet) ? g.diet : "",
-      gid: gids.has(g.gid) ? g.gid : "",
+
+  // master people list (new format); legacy layouts embed guests in seats instead
+  const idMap = new Map(); // original person id -> normalized person
+  const addPerson = (src, keepId) => {
+    if (!src || typeof src.name !== "string" || !src.name.trim()) return null;
+    const p = person(src.name.trim().slice(0, 60), {
+      kid: !!src.kid,
+      diet: ["V", "VG", "GF"].includes(src.diet) ? src.diet : "",
+      gid: gids.has(src.gid) ? src.gid : "",
     });
+    if (keepId && typeof src.id === "string" && src.id && !idMap.has(src.id)) {
+      p.id = src.id;
+      idMap.set(src.id, p);
+    }
+    s.people.push(p);
+    return p;
+  };
+  for (const p of Array.isArray(raw.people) ? raw.people : []) addPerson(p, true);
+  for (const g of Array.isArray(raw.unseated) ? raw.unseated : []) addPerson(g, false); // legacy bench
+
+  const usedSeats = new Set(); // a person can only occupy one seat
+  const resolveSeat = (entry) => {
+    let p = null;
+    if (typeof entry === "string") p = idMap.get(entry) || null;   // id reference
+    else if (entry && typeof entry === "object") p = addPerson(entry, false); // legacy inline guest
+    if (!p || usedSeats.has(p.id)) return null;
+    usedSeats.add(p.id);
+    return p.id;
   };
 
   for (const t of Array.isArray(raw.tables) ? raw.tables : []) {
     if (!t || !SHAPE_DEFAULTS[t.shape]) continue;
     const def = SHAPE_DEFAULTS[t.shape];
     const seats = Math.min(20, Math.max(1, parseInt(t.seats, 10) || def.seats));
-    // legacy states (pre-sizes): square head tables were drawn bigger
     let wft = parseFloat(t.wft) || (t.shape === "square" && seats > 4 ? 6 : def.wft);
-    let hft = parseFloat(t.hft) || (t.shape === "round" ? wft : t.shape === "oval" ? Math.round(wft * OVAL_RATIO * 2) / 2 : def.hft);
+    let hft = parseFloat(t.hft) || (t.shape === "round" ? wft : def.hft);
     s.tables.push({ id: uid(), name: String(t.name || "Table").slice(0, 40), shape: t.shape,
                     x: clamp(+t.x || 0, 0, WORLD_W), y: clamp(+t.y || 0, 0, WORLD_H),
                     seats, wft: clamp(wft, 2, 30), hft: clamp(hft, 2, 30),
-                    guests: Array.from({ length: seats }, (_, i) => cleanGuest(Array.isArray(t.guests) ? t.guests[i] : null)) });
+                    rot: clamp(Math.round((+t.rot || 0) / 5) * 5, 0, 180),
+                    flipX: !!t.flipX, flipY: !!t.flipY,
+                    guests: Array.from({ length: seats }, (_, i) => resolveSeat(Array.isArray(t.guests) ? t.guests[i] : null)) });
   }
 
   for (const f of Array.isArray(raw.fixtures) ? raw.fixtures : []) {
     if (!f || !FIXTURE_DEFAULTS[f.type]) continue;
     const d = FIXTURE_DEFAULTS[f.type];
-    // legacy states stored pixel w/h
     const wft = parseFloat(f.wft) || (+f.w ? clamp(+f.w / PX_PER_FT, 2, 60) : d.wft);
     const hft = parseFloat(f.hft) || (+f.h ? clamp(+f.h / PX_PER_FT, 2, 60) : d.hft);
     s.fixtures.push({ id: uid(), type: f.type, label: String(f.label || d.label).slice(0, 40),
                       x: clamp(+f.x || 0, 0, WORLD_W), y: clamp(+f.y || 0, 0, WORLD_H),
-                      wft: clamp(wft, 2, 60), hft: clamp(hft, 2, 60) });
+                      wft: clamp(wft, 2, 60), hft: clamp(hft, 2, 60),
+                      rot: clamp(Math.round((+f.rot || 0) / 5) * 5, 0, 180) });
   }
 
-  for (const g of Array.isArray(raw.unseated) ? raw.unseated : []) {
-    const cg = cleanGuest(g);
-    if (cg) s.unseated.push(cg);
+  for (const p of Array.isArray(raw.presets) ? raw.presets : []) {
+    if (!p || !SHAPES.includes(p.shape) || typeof p.name !== "string" || !p.name.trim()) continue;
+    s.presets.push({ id: uid(), name: p.name.trim().slice(0, 30), shape: p.shape,
+                     seats: Math.min(20, Math.max(1, parseInt(p.seats, 10) || SHAPE_DEFAULTS[p.shape].seats)),
+                     wft: clamp(parseFloat(p.wft) || SHAPE_DEFAULTS[p.shape].wft, 2, 30),
+                     hft: clamp(parseFloat(p.hft) || SHAPE_DEFAULTS[p.shape].hft, 2, 30) });
   }
+  if (!s.presets.length && !Array.isArray(raw.presets)) s.presets = defaultPresets();
+
   return s;
 }
 
@@ -233,7 +294,7 @@ function tableDims(t) {
   return { w, h };
 }
 
-// Seat center positions relative to the table center.
+// Seat center positions relative to the table center (rotation & flips applied).
 function seatOffsets(t) {
   const n = t.seats;
   const d = tableDims(t);
@@ -265,7 +326,16 @@ function seatOffsets(t) {
       out.push({ x: x + nx * SEAT_PAD, y: y + ny * SEAT_PAD });
     }
   }
-  return out;
+  // rotate, then mirror in screen space
+  const a = ((t.rot || 0) * Math.PI) / 180;
+  const cos = Math.cos(a), sin = Math.sin(a);
+  return out.map(o => {
+    let x = o.x * cos - o.y * sin;
+    let y = o.x * sin + o.y * cos;
+    if (t.flipX) x = -x;
+    if (t.flipY) y = -y;
+    return { x, y };
+  });
 }
 
 // ---------- Rendering ----------
@@ -280,8 +350,6 @@ function render() {
 
 function getGroup(gid) { return state.groups.find(g => g.id === gid) || null; }
 
-function chipLabel(g) { return g.name + (g.diet ? " · " + g.diet : ""); }
-
 function renderWorld() {
   world.innerHTML = "";
   world.style.transform = `translate(${view.x}px, ${view.y}px) scale(${view.z})`;
@@ -294,6 +362,7 @@ function renderWorld() {
     el.style.top = f.y + "px";
     el.style.width = (f.wft * PX_PER_FT) + "px";
     el.style.height = (f.hft * PX_PER_FT) + "px";
+    el.style.transform = `translate(-50%, -50%) rotate(${f.rot || 0}deg)`;
     el.textContent = f.label;
     el.dataset.id = f.id;
     el.dataset.kind = "fixture";
@@ -309,6 +378,7 @@ function renderWorld() {
     el.style.top = t.y + "px";
     el.style.width = d.w + "px";
     el.style.height = d.h + "px";
+    el.style.transform = `translate(-50%, -50%) rotate(${t.rot || 0}deg)`;
     el.style.borderRadius =
       t.shape === "round" ? "50%" :
       t.shape === "oval" ? "50%" :
@@ -317,23 +387,25 @@ function renderWorld() {
     el.dataset.kind = "table";
 
     const filled = t.guests.filter(Boolean).length;
-    el.innerHTML = `<div class="table-name"></div><div class="table-fill">${filled}/${t.seats}</div>`;
+    // counter-rotate the label so text stays horizontal
+    el.innerHTML = `<div class="table-label" style="transform: rotate(${-(t.rot || 0)}deg)">
+        <div class="table-name"></div><div class="table-fill">${filled}/${t.seats}</div></div>`;
     el.querySelector(".table-name").textContent = t.name;
     world.appendChild(el);
 
     const offs = seatOffsets(t);
     offs.forEach((o, i) => {
-      const g = t.guests[i];
+      const p = t.guests[i] ? personById(t.guests[i]) : null;
       const seat = document.createElement("div");
       seat.className = "seat";
       seat.style.left = (t.x + o.x) + "px";
       seat.style.top = (t.y + o.y) + "px";
       seat.dataset.tableId = t.id;
       seat.dataset.seat = i;
-      if (g) {
+      if (p) {
         const chip = document.createElement("span");
-        chip.className = "guest-chip" + (g.kid ? " kid" : "");
-        const grp = g.gid && getGroup(g.gid);
+        chip.className = "guest-chip" + (p.kid ? " kid" : "");
+        const grp = p.gid && getGroup(p.gid);
         if (grp) {
           const dot = document.createElement("i");
           dot.className = "gdot";
@@ -343,7 +415,7 @@ function renderWorld() {
         } else {
           seat.title = "Edit guest";
         }
-        chip.appendChild(document.createTextNode(chipLabel(g)));
+        chip.appendChild(document.createTextNode(chipLabel(p)));
         seat.appendChild(chip);
       } else {
         seat.innerHTML = `<div class="seat-empty"></div>`;
@@ -364,6 +436,7 @@ function renderStats() {
 }
 
 function renderSidebar() {
+  renderPresets();
   renderBench();
   renderGroups();
 
@@ -390,46 +463,178 @@ function renderSidebar() {
 }
 
 function fmtFt(t) {
-  if (t.shape === "round") return `${t.wft} ft round`;
-  if (t.shape === "oval") return `${t.wft} × ${t.hft} ft`;
-  return `${t.wft} × ${t.hft} ft`;
+  return t.shape === "round" ? `${t.wft} ft round` : `${t.wft} × ${t.hft} ft`;
 }
 
+// ---------- Presets ----------
+
+function presetIcon(shape) {
+  const stroke = 'fill="none" stroke="#2f6f5f" stroke-width="2.5"';
+  switch (shape) {
+    case "round":  return `<svg viewBox="0 0 56 44"><circle cx="28" cy="22" r="17" ${stroke}/></svg>`;
+    case "long":   return `<svg viewBox="0 0 56 44"><rect x="8" y="12" width="40" height="20" rx="3" ${stroke}/></svg>`;
+    case "square": return `<svg viewBox="0 0 56 44"><rect x="13" y="7" width="30" height="30" rx="4" ${stroke}/></svg>`;
+    case "oval":   return `<svg viewBox="0 0 56 44"><ellipse cx="28" cy="22" rx="20" ry="12" ${stroke}/></svg>`;
+  }
+}
+
+function presetSubtitle(p) {
+  const dims = p.shape === "round" ? `${p.wft} ft` : `${p.wft}×${p.hft} ft`;
+  return `${p.seats} seats · ${dims}`;
+}
+
+function renderPresets() {
+  const grid = $("#presetGrid");
+  grid.innerHTML = "";
+  for (const p of state.presets) {
+    const card = document.createElement("div");
+    card.className = "shape-card";
+    card.setAttribute("role", "button");
+    card.innerHTML = `${presetIcon(p.shape)}<strong></strong><small>${presetSubtitle(p)}</small>
+      <span class="pc-tools">
+        <span class="pc-btn pc-edit" title="Edit preset">✎</span>
+        <span class="pc-btn pc-x" title="Delete preset">✕</span>
+      </span>`;
+    card.querySelector("strong").textContent = p.name;
+    card.addEventListener("click", (e) => {
+      if (e.target.closest(".pc-btn")) return;
+      addTableFromPreset(p);
+    });
+    card.querySelector(".pc-edit").addEventListener("click", () => openPresetModal(p));
+    card.querySelector(".pc-x").addEventListener("click", () => {
+      beginChange();
+      state.presets = state.presets.filter(x => x.id !== p.id);
+      afterChange();
+      showToast(`Preset “${p.name}” removed`);
+    });
+    grid.appendChild(card);
+  }
+
+  const add = document.createElement("div");
+  add.className = "shape-card add-card";
+  add.setAttribute("role", "button");
+  add.id = "presetAdd";
+  add.innerHTML = `<div class="add-plus">+</div><strong>New preset</strong><small>Custom size</small>`;
+  add.addEventListener("click", () => openPresetModal(null));
+  grid.appendChild(add);
+}
+
+function addTableFromPreset(p) {
+  const r = viewport.getBoundingClientRect();
+  const wx = clamp((r.width / 2 - view.x) / view.z + rand(-60, 60), 100, WORLD_W - 100);
+  const wy = clamp((r.height / 2 - view.y) / view.z + rand(-60, 60), 100, WORLD_H - 100);
+  beginChange();
+  const t = makeTableFromPreset(p, Math.round(wx), Math.round(wy));
+  state.tables.push(t);
+  selected = { kind: "table", id: t.id };
+  afterChange();
+}
+
+// Preset modal
+const presetModal = $("#presetModal");
+let editingPresetId = null;
+
+function openPresetModal(p) {
+  editingPresetId = p ? p.id : null;
+  $("#presetModalTitle").textContent = p ? `Edit preset “${p.name}”` : "New table preset";
+  $("#prName").value = p ? p.name : "";
+  $("#prShape").value = p ? p.shape : "long";
+  $("#prSeats").value = p ? p.seats : 8;
+  $("#prW").value = p ? p.wft : 8;
+  $("#prH").value = p ? p.hft : 3;
+  syncPresetShapeFields();
+  presetModal.hidden = false;
+  $("#prName").focus();
+}
+
+function closePresetModal() { presetModal.hidden = true; editingPresetId = null; }
+
+function syncPresetShapeFields() {
+  const round = $("#prShape").value === "round";
+  $("#prH").disabled = round;
+  $("#prWLabel").textContent = round ? "Diameter (ft)" : "Width (ft)";
+  if (round) $("#prH").value = $("#prW").value;
+}
+
+$("#prShape").addEventListener("change", syncPresetShapeFields);
+$("#prW").addEventListener("input", () => {
+  if ($("#prShape").value === "round") $("#prH").value = $("#prW").value;
+});
+$("#prCancel").addEventListener("click", closePresetModal);
+presetModal.addEventListener("pointerdown", (e) => {
+  if (e.target === presetModal) closePresetModal();
+});
+$("#prSave").addEventListener("click", () => {
+  const shape = $("#prShape").value;
+  if (!SHAPES.includes(shape)) return;
+  const name = $("#prName").value.trim().slice(0, 30) ||
+               (shape[0].toUpperCase() + shape.slice(1));
+  const seats = clamp(parseInt($("#prSeats").value, 10) || 8, 1, 20);
+  const wft = clamp(parseFloat($("#prW").value) || SHAPE_DEFAULTS[shape].wft, 2, 30);
+  const hft = shape === "round" ? wft
+            : clamp(parseFloat($("#prH").value) || SHAPE_DEFAULTS[shape].hft, 2, 30);
+  beginChange();
+  if (editingPresetId) {
+    const p = state.presets.find(x => x.id === editingPresetId);
+    if (p) Object.assign(p, { name, shape, seats, wft, hft });
+  } else {
+    state.presets.push({ id: uid(), name, shape, seats, wft, hft });
+  }
+  closePresetModal();
+  afterChange();
+  showToast(editingPresetId ? "Preset updated" : `Preset “${name}” added`);
+});
+
+// ---------- Guest list (bench) ----------
+
 function renderBench() {
-  $("#benchCount").textContent = state.unseated.length;
+  const seated = seatedMap();
+  const unseatedCount = state.people.length - seated.size;
+  $("#benchCount").textContent = `${unseatedCount} of ${state.people.length} unseated`;
+
   const bench = $("#bench");
   bench.innerHTML = "";
-  state.unseated.forEach((g, i) => {
+  for (const p of state.people) {
+    const at = seated.get(p.id);
     const chip = document.createElement("span");
-    chip.className = "bench-chip" + (benchSel.has(i) ? " selected" : "");
-    const grp = g.gid && getGroup(g.gid);
+    chip.className = "bench-chip" + (at ? " seated" : benchSel.has(p.id) ? " selected" : "");
+    const grp = p.gid && getGroup(p.gid);
     if (grp) {
       const dot = document.createElement("i");
       dot.className = "gdot";
       dot.style.background = grp.color;
       chip.appendChild(dot);
     }
-    chip.appendChild(document.createTextNode(chipLabel(g)));
-    const x = document.createElement("button");
-    x.className = "bx";
-    x.title = "Remove from list";
-    x.textContent = "✕";
-    x.addEventListener("click", (e) => {
-      e.stopPropagation();
-      beginChange();
-      state.unseated.splice(i, 1);
-      afterChange();
-    });
-    chip.appendChild(x);
-    chip.addEventListener("click", () => {
-      benchSel.has(i) ? benchSel.delete(i) : benchSel.add(i);
-      renderBench();
-      renderWorld();
-    });
+    chip.appendChild(document.createTextNode(chipLabel(p)));
+    if (at) {
+      chip.title = `Seated at ${at.name} — click to view`;
+      chip.addEventListener("click", () => {
+        selected = { kind: "table", id: at.id };
+        centerOn(at.x, at.y);
+        render();
+      });
+    } else {
+      const x = document.createElement("button");
+      x.className = "bx";
+      x.title = "Remove from guest list";
+      x.textContent = "✕";
+      x.addEventListener("click", (e) => {
+        e.stopPropagation();
+        beginChange();
+        state.people = state.people.filter(q => q.id !== p.id);
+        afterChange();
+      });
+      chip.appendChild(x);
+      chip.addEventListener("click", () => {
+        benchSel.has(p.id) ? benchSel.delete(p.id) : benchSel.add(p.id);
+        renderBench();
+        renderWorld();
+      });
+    }
     bench.appendChild(chip);
-  });
+  }
   $("#btnGroupSel").hidden = benchSel.size < 2;
-  $("#btnAutoSeat").disabled = state.unseated.length === 0;
+  $("#btnAutoSeat").disabled = unseatedCount === 0;
 }
 
 function renderGroups() {
@@ -438,17 +643,16 @@ function renderGroups() {
   $("#groupCount").textContent = state.groups.length;
   const list = $("#groupList");
   list.innerHTML = "";
+  const seated = seatedMap();
 
   for (const grp of state.groups) {
+    const members = state.people.filter(p => p.gid === grp.id);
     const tablesWith = new Set();
-    let seatedCount = 0, benchCount = 0;
-    for (const t of state.tables) {
-      for (const g of t.guests) {
-        if (g && g.gid === grp.id) { tablesWith.add(t.id); seatedCount++; }
-      }
+    let benchCount = 0;
+    for (const m of members) {
+      const at = seated.get(m.id);
+      if (at) tablesWith.add(at.id); else benchCount++;
     }
-    for (const g of state.unseated) if (g.gid === grp.id) benchCount++;
-    const total = seatedCount + benchCount;
     const split = tablesWith.size > 1;
 
     const item = document.createElement("div");
@@ -463,8 +667,8 @@ function renderGroups() {
     item.appendChild(title);
     const meta = document.createElement("span");
     meta.className = "g-meta" + (split ? " split" : "");
-    meta.textContent = split ? `${total} · ⚠ split across ${tablesWith.size} tables`
-      : benchCount ? `${total} (${benchCount} unseated)` : `${total} together`;
+    meta.textContent = split ? `${members.length} · ⚠ split across ${tablesWith.size} tables`
+      : benchCount ? `${members.length} (${benchCount} unseated)` : `${members.length} together`;
     item.appendChild(meta);
     const x = document.createElement("button");
     x.className = "g-x";
@@ -473,8 +677,7 @@ function renderGroups() {
     x.addEventListener("click", () => {
       beginChange();
       state.groups = state.groups.filter(g => g.id !== grp.id);
-      for (const t of state.tables) for (const g of t.guests) if (g && g.gid === grp.id) g.gid = "";
-      for (const g of state.unseated) if (g.gid === grp.id) g.gid = "";
+      for (const p of state.people) if (p.gid === grp.id) p.gid = "";
       afterChange();
     });
     item.appendChild(x);
@@ -514,9 +717,24 @@ function renderEditPanel() {
         </div>
       </div>
       ${sizeHtml}
+      <label class="ep-size">
+        <span class="ep-size-head"><span>Rotation</span><b id="epRotVal">${t.rot || 0}°</b></span>
+        <input type="range" id="epRot" min="0" max="180" step="5" value="${t.rot || 0}">
+      </label>
+      <div class="ep-row">
+        <span class="ep-label">Flip</span>
+        <div class="ep-flip">
+          <button class="btn btn-sm" id="epFlipH" title="Mirror left–right">↔ Horizontal</button>
+          <button class="btn btn-sm" id="epFlipV" title="Mirror top–bottom">↕ Vertical</button>
+        </div>
+      </div>
       <div class="ep-guests" id="epGuests"></div>
       <div class="ep-actions">
+        <button class="btn" id="epDuplicate">Duplicate</button>
         <button class="btn" id="epClearGuests">Clear guests</button>
+      </div>
+      <div class="ep-actions" style="margin-top:8px">
+        <button class="btn" id="epUnseatAll">Unseat all</button>
         <button class="btn btn-danger" id="epDelete">Delete table</button>
       </div>
     </div>`;
@@ -543,38 +761,43 @@ function renderEditPanel() {
     bindFtInput($("#epHft"), t, "hft");
   } else {
     const slider = $("#epSize");
+    const ratio = t.shape === "oval" ? t.hft / t.wft : 1; // ovals keep their aspect
     let pushed = false;
     slider.addEventListener("input", () => {
       if (!pushed) { beginChange(); pushed = true; }
       t.wft = parseFloat(slider.value);
-      if (t.shape === "round") t.hft = t.wft;
-      else t.hft = Math.round(t.wft * OVAL_RATIO * 2) / 2;
+      t.hft = t.shape === "round" ? t.wft : Math.round(t.wft * ratio * 2) / 2;
       $("#epSizeVal").textContent = t.wft + " ft";
       renderWorld();
     });
-    slider.addEventListener("change", () => {
-      pushed = false;
-      save();
-      render();
-    });
+    slider.addEventListener("change", () => { pushed = false; save(); render(); });
   }
 
+  bindRotSlider($("#epRot"), $("#epRotVal"), t);
+
+  $("#epFlipH").addEventListener("click", () => {
+    beginChange(); t.flipX = !t.flipX; afterChange();
+  });
+  $("#epFlipV").addEventListener("click", () => {
+    beginChange(); t.flipY = !t.flipY; afterChange();
+  });
+
   const gl = $("#epGuests");
-  t.guests.forEach((g, i) => {
+  t.guests.forEach((pid, i) => {
+    const p = pid ? personById(pid) : null;
     const row = document.createElement("div");
     row.className = "ep-guest";
     const name = document.createElement("span");
-    name.className = "g-name" + (g ? "" : " empty");
-    name.textContent = g ? chipLabel(g) + (g.kid ? " (child)" : "") : `Seat ${i + 1} — empty`;
+    name.className = "g-name" + (p ? "" : " empty");
+    name.textContent = p ? chipLabel(p) + (p.kid ? " (child)" : "") : `Seat ${i + 1} — empty`;
     row.appendChild(name);
-    if (g) {
+    if (p) {
       const x = document.createElement("button");
       x.className = "g-x";
-      x.title = "Unseat guest";
+      x.title = "Unseat guest (stays in the guest list)";
       x.textContent = "✕";
       x.addEventListener("click", () => {
         beginChange();
-        state.unseated.push(t.guests[i]);
         t.guests[i] = null;
         afterChange();
       });
@@ -590,18 +813,29 @@ function renderEditPanel() {
     gl.appendChild(row);
   });
 
+  $("#epDuplicate").addEventListener("click", () => duplicateTable(t));
+
   $("#epClearGuests").addEventListener("click", () => {
+    const pids = t.guests.filter(Boolean);
+    if (!pids.length) return;
+    if (!confirm(`Remove these ${pids.length} guest${pids.length === 1 ? "" : "s"} from the table AND the guest list?\n(Use “Unseat all” to keep them in the list.)`)) return;
+    beginChange();
+    const gone = new Set(pids);
+    state.people = state.people.filter(p => !gone.has(p.id));
+    t.guests = t.guests.map(() => null);
+    afterChange();
+  });
+
+  $("#epUnseatAll").addEventListener("click", () => {
     if (!t.guests.some(Boolean)) return;
     beginChange();
-    state.unseated.push(...t.guests.filter(Boolean));
     t.guests = t.guests.map(() => null);
     afterChange();
   });
 
   $("#epDelete").addEventListener("click", () => {
     beginChange();
-    state.unseated.push(...t.guests.filter(Boolean));
-    state.tables = state.tables.filter(x => x.id !== t.id);
+    state.tables = state.tables.filter(x => x.id !== t.id); // guests return to the list
     selected = null;
     afterChange();
   });
@@ -612,13 +846,18 @@ function renderFixturePanel(panel) {
   if (!f) { panel.innerHTML = ""; return; }
   panel.innerHTML = `
     <div class="edit-panel">
-      <div class="ep-title">Edit ${f.label}</div>
+      <div class="ep-title">Edit section</div>
       <label>Label <input type="text" id="epFxLabel" maxlength="40"></label>
       <div class="ep-row"><span class="ep-label">Width (ft)</span>
         <input type="number" class="ep-num" id="epFxW" min="2" max="60" step="0.5" value="${f.wft}"></div>
       <div class="ep-row"><span class="ep-label">Depth (ft)</span>
         <input type="number" class="ep-num" id="epFxH" min="2" max="60" step="0.5" value="${f.hft}"></div>
+      <label class="ep-size">
+        <span class="ep-size-head"><span>Rotation</span><b id="epFxRotVal">${f.rot || 0}°</b></span>
+        <input type="range" id="epFxRot" min="0" max="180" step="5" value="${f.rot || 0}">
+      </label>
       <div class="ep-actions">
+        <button class="btn" id="epFxDuplicate">Duplicate</button>
         <button class="btn btn-danger" id="epFxDelete">Delete</button>
       </div>
     </div>`;
@@ -634,6 +873,8 @@ function renderFixturePanel(panel) {
   });
   bindFtInput($("#epFxW"), f, "wft", 60);
   bindFtInput($("#epFxH"), f, "hft", 60);
+  bindRotSlider($("#epFxRot"), $("#epFxRotVal"), f);
+  $("#epFxDuplicate").addEventListener("click", () => duplicateFixture(f));
   $("#epFxDelete").addEventListener("click", () => {
     beginChange();
     state.fixtures = state.fixtures.filter(x => x.id !== f.id);
@@ -656,8 +897,18 @@ function bindFtInput(input, obj, key, max = 30) {
   });
 }
 
+function bindRotSlider(slider, valEl, obj) {
+  let pushed = false;
+  slider.addEventListener("input", () => {
+    if (!pushed) { beginChange(); pushed = true; }
+    obj.rot = parseInt(slider.value, 10) || 0;
+    valEl.textContent = obj.rot + "°";
+    renderWorld();
+  });
+  slider.addEventListener("change", () => { pushed = false; save(); render(); });
+}
+
 function renderSidebarListOnly() {
-  // cheap refresh of just the table list metas (keeps inputs focused)
   const list = $("#tableList");
   const cards = list.querySelectorAll(".table-card");
   state.tables.forEach((t, i) => {
@@ -674,10 +925,8 @@ function changeSeats(t, delta) {
   if (n === t.seats) return;
   beginChange();
   if (n < t.seats) {
-    // keep assigned guests, drop empty seats first; overflow goes to the bench
-    const kept = t.guests.filter(Boolean);
-    const overflow = kept.splice(n);
-    state.unseated.push(...overflow);
+    // keep seated guests, drop empty seats first; overflow becomes unseated
+    const kept = t.guests.filter(Boolean).slice(0, n);
     t.guests = kept.concat(Array.from({ length: n - kept.length }, () => null));
   } else {
     t.guests = t.guests.concat(Array.from({ length: n - t.seats }, () => null));
@@ -688,6 +937,87 @@ function changeSeats(t, delta) {
 
 function getTable(id) { return state.tables.find(t => t.id === id) || null; }
 function getFixture(id) { return state.fixtures.find(f => f.id === id) || null; }
+
+// ---------- Copy / paste / duplicate ----------
+
+function copyTableData(t) {
+  const data = JSON.parse(JSON.stringify(t));
+  // snapshot the seated people so a paste can clone them even after changes
+  data.guestPeople = t.guests.map(pid => {
+    const p = pid ? personById(pid) : null;
+    return p ? { ...p } : null;
+  });
+  delete data.guests;
+  return data;
+}
+
+function pasteTableData(data) {
+  beginChange();
+  const t = {
+    id: uid(), name: (data.name + " copy").slice(0, 40), shape: data.shape,
+    x: clamp(data.x + 40, 20, WORLD_W - 20), y: clamp(data.y + 40, 20, WORLD_H - 20),
+    seats: data.seats, wft: data.wft, hft: data.hft,
+    rot: data.rot || 0, flipX: !!data.flipX, flipY: !!data.flipY,
+    guests: (data.guestPeople || []).slice(0, data.seats).map(gp => {
+      if (!gp) return null;
+      const p = { ...gp, id: uid() };
+      state.people.push(p);
+      return p.id;
+    }),
+  };
+  while (t.guests.length < t.seats) t.guests.push(null);
+  state.tables.push(t);
+  selected = { kind: "table", id: t.id };
+  afterChange();
+  if (t.guests.some(Boolean)) showToast("Table pasted — use “Clear guests” to empty the copy");
+  else showToast("Table pasted");
+}
+
+function duplicateTable(t) { pasteTableData(copyTableData(t)); }
+
+function duplicateFixture(f) {
+  beginChange();
+  const copy = { ...f, id: uid(),
+                 x: clamp(f.x + 40, 20, WORLD_W - 20), y: clamp(f.y + 40, 20, WORLD_H - 20) };
+  state.fixtures.push(copy);
+  selected = { kind: "fixture", id: copy.id };
+  afterChange();
+  showToast("Section duplicated");
+}
+
+function copySelected() {
+  if (!selected) return;
+  if (selected.kind === "table") {
+    const t = getTable(selected.id);
+    if (!t) return;
+    clipboard = { kind: "table", data: copyTableData(t) };
+    showToast(`Copied “${t.name}” — Ctrl+V to paste`);
+  } else {
+    const f = getFixture(selected.id);
+    if (!f) return;
+    clipboard = { kind: "fixture", data: JSON.parse(JSON.stringify(f)) };
+    showToast(`Copied “${f.label}” — Ctrl+V to paste`);
+  }
+}
+
+function pasteClipboard() {
+  if (!clipboard) return;
+  if (clipboard.kind === "table") {
+    pasteTableData(JSON.parse(JSON.stringify(clipboard.data)));
+    clipboard.data.x = clamp(clipboard.data.x + 40, 20, WORLD_W - 20);
+    clipboard.data.y = clamp(clipboard.data.y + 40, 20, WORLD_H - 20);
+  } else {
+    const f = clipboard.data;
+    beginChange();
+    const copy = { ...f, id: uid(),
+                   x: clamp(f.x + 40, 20, WORLD_W - 20), y: clamp(f.y + 40, 20, WORLD_H - 20) };
+    state.fixtures.push(copy);
+    selected = { kind: "fixture", id: copy.id };
+    afterChange();
+    clipboard.data = { ...f, x: copy.x, y: copy.y };
+    showToast("Section pasted");
+  }
+}
 
 // ---------- View (pan / zoom) ----------
 
@@ -738,7 +1068,7 @@ $("#btnZoomOut").addEventListener("click", () => {
 
 // ---------- Dragging & selection ----------
 
-let drag = null; // { kind, id, startX, startY, origX, origY, moved, pushed }
+let drag = null;
 
 viewport.addEventListener("pointerdown", (e) => {
   if (e.button !== 0) return;
@@ -792,7 +1122,7 @@ viewport.addEventListener("pointerup", (e) => {
   viewport.classList.remove("panning");
 
   if (d.kind === "pan") {
-    if (!d.moved) { // click on empty canvas: deselect
+    if (!d.moved) {
       selected = null;
       closeSeatPopover();
       render();
@@ -815,7 +1145,7 @@ viewport.addEventListener("pointercancel", () => {
   viewport.classList.remove("panning");
 });
 
-// Seat clicks: place selected bench guests, or open the guest editor
+// Seat clicks: place selected guests, or open the guest editor
 viewport.addEventListener("click", (e) => {
   const seatEl = e.target.closest(".seat");
   if (!seatEl) return;
@@ -831,16 +1161,15 @@ viewport.addEventListener("click", (e) => {
 });
 
 function placeSelectedAt(t, seatIdx) {
-  const picks = [...benchSel].sort((a, b) => a - b).map(i => state.unseated[i]).filter(Boolean);
+  const seated = seatedMap();
+  const picks = state.people.filter(p => benchSel.has(p.id) && !seated.has(p.id));
   if (!picks.length) return;
   beginChange();
   let placed = 0;
   for (let k = 0; k < t.seats && placed < picks.length; k++) {
     const idx = (seatIdx + k) % t.seats;
-    if (!t.guests[idx]) t.guests[idx] = picks[placed++];
+    if (!t.guests[idx]) t.guests[idx] = picks[placed++].id;
   }
-  const taken = new Set(picks.slice(0, placed));
-  state.unseated = state.unseated.filter(g => !taken.has(g));
   afterChange();
   if (placed < picks.length) showToast(`Seated ${placed} of ${picks.length} — table is full`);
   else if (placed > 1) showToast(`Seated ${placed} guests at ${t.name}`);
@@ -849,7 +1178,7 @@ function placeSelectedAt(t, seatIdx) {
 // ---------- Seat popover ----------
 
 const pop = $("#seatPopover");
-let popTarget = null; // { tableId, seat }
+let popTarget = null;
 
 function populateGroupSelect(sel, gid) {
   sel.innerHTML = "";
@@ -885,31 +1214,31 @@ $("#popGroup").addEventListener("change", () => {
 function refreshBenchDatalist() {
   const dl = $("#benchNames");
   dl.innerHTML = "";
-  for (const g of state.unseated) {
+  for (const p of unseatedPeople()) {
     const o = document.createElement("option");
-    o.value = g.name;
+    o.value = p.name;
     dl.appendChild(o);
   }
 }
 
-function benchMatch(name) {
+function unseatedMatch(name) {
   const n = name.trim().toLowerCase();
-  return state.unseated.find(g => g.name.toLowerCase() === n) || null;
+  return unseatedPeople().find(p => p.name.toLowerCase() === n) || null;
 }
 
 function openSeatPopover(tableId, seatIdx, anchorEl) {
   const t = getTable(tableId);
   if (!t) return;
   popTarget = { tableId, seat: seatIdx };
-  const g = t.guests[seatIdx];
+  const p = t.guests[seatIdx] ? personById(t.guests[seatIdx]) : null;
   const nameInput = $("#popName");
-  nameInput.value = g ? g.name : "";
+  nameInput.value = p ? p.name : "";
   nameInput.setAttribute("list", "benchNames");
   refreshBenchDatalist();
-  $("#popKid").checked = g ? !!g.kid : false;
-  $("#popDiet").value = g ? g.diet : "";
-  populateGroupSelect($("#popGroup"), g ? g.gid : "");
-  $("#popRemove").style.display = g ? "" : "none";
+  $("#popKid").checked = p ? !!p.kid : false;
+  $("#popDiet").value = p ? p.diet : "";
+  populateGroupSelect($("#popGroup"), p ? p.gid : "");
+  $("#popRemove").style.display = p ? "" : "none";
   pop.hidden = false;
 
   let x = window.innerWidth / 2 - 125, y = window.innerHeight / 2 - 90;
@@ -918,7 +1247,7 @@ function openSeatPopover(tableId, seatIdx, anchorEl) {
     x = r.left + r.width / 2 - 125;
     y = r.bottom + 10;
   }
-  const pw = 250, ph = pop.offsetHeight || 200;
+  const pw = 250, ph = pop.offsetHeight || 220;
   x = clamp(x, 8, window.innerWidth - pw - 8);
   if (y + ph > window.innerHeight - 8) y = Math.max(8, (anchorEl ? anchorEl.getBoundingClientRect().top : y) - ph - 10);
   pop.style.left = x + "px";
@@ -929,7 +1258,7 @@ function openSeatPopover(tableId, seatIdx, anchorEl) {
 
 // picking an unseated guest's name auto-fills their saved details
 $("#popName").addEventListener("input", () => {
-  const m = benchMatch($("#popName").value);
+  const m = unseatedMatch($("#popName").value);
   if (!m) return;
   $("#popKid").checked = !!m.kid;
   $("#popDiet").value = m.diet;
@@ -945,31 +1274,37 @@ function commitSeatPopover() {
   if (!popTarget) return;
   const t = getTable(popTarget.tableId);
   if (!t) { closeSeatPopover(); return; }
-  const name = $("#popName").value.trim();
-  const prev = t.guests[popTarget.seat];
+  const name = $("#popName").value.trim().slice(0, 60);
+  const kid = $("#popKid").checked;
+  const diet = $("#popDiet").value;
   let gidSel = $("#popGroup").value;
+  const prev = t.guests[popTarget.seat] ? personById(t.guests[popTarget.seat]) : null;
 
   if (!name && !prev) { closeSeatPopover(); return; }
-  // unchanged?
-  if (prev && name === prev.name && $("#popKid").checked === !!prev.kid &&
-      $("#popDiet").value === (prev.diet || "") && gidSel === (prev.gid || "")) {
+  if (prev && name === prev.name && kid === !!prev.kid &&
+      diet === (prev.diet || "") && gidSel === (prev.gid || "")) {
     closeSeatPopover();
     return;
   }
 
   beginChange();
   if (gidSel.startsWith("__pending:")) {
-    const grp = createGroup(gidSel.slice("__pending:".length));
-    gidSel = grp.id;
+    gidSel = createGroup(gidSel.slice("__pending:".length)).id;
   }
-  if (name) {
-    const m = benchMatch(name);
-    if (m) state.unseated = state.unseated.filter(g => g !== m);
-    t.guests[popTarget.seat] = guest(name.slice(0, 60), {
-      kid: $("#popKid").checked, diet: $("#popDiet").value, gid: gidSel,
-    });
+  if (!name) {
+    t.guests[popTarget.seat] = null; // unseat, person stays in the list
+  } else if (prev) {
+    Object.assign(prev, { name, kid, diet, gid: gidSel }); // edit person in place
   } else {
-    t.guests[popTarget.seat] = null;
+    const m = unseatedMatch(name);
+    if (m) {
+      Object.assign(m, { kid, diet, gid: gidSel });
+      t.guests[popTarget.seat] = m.id;
+    } else {
+      const p = person(name, { kid, diet, gid: gidSel });
+      state.people.push(p);
+      t.guests[popTarget.seat] = p.id;
+    }
   }
   closeSeatPopover();
   afterChange();
@@ -990,7 +1325,6 @@ $("#popRemove").addEventListener("click", () => {
   const t = getTable(popTarget.tableId);
   if (t && t.guests[popTarget.seat]) {
     beginChange();
-    state.unseated.push(t.guests[popTarget.seat]);
     t.guests[popTarget.seat] = null;
     closeSeatPopover();
     afterChange();
@@ -1032,10 +1366,10 @@ $("#guestAdd").addEventListener("click", () => {
     .filter(Boolean);
   if (!names.length) { closeGuestModal(); return; }
   beginChange();
-  for (const n of names) state.unseated.push(guest(n.slice(0, 60)));
+  for (const n of names) state.people.push(person(n.slice(0, 60)));
   closeGuestModal();
   afterChange();
-  showToast(`Added ${names.length} guest${names.length === 1 ? "" : "s"} to the unseated list`);
+  showToast(`Added ${names.length} guest${names.length === 1 ? "" : "s"} to the guest list`);
 });
 
 $("#btnGroupSel").addEventListener("click", () => {
@@ -1043,46 +1377,60 @@ $("#btnGroupSel").addEventListener("click", () => {
   const name = (prompt("Group name (these guests will be kept together):",
                        "Group " + (state.groups.length + 1)) || "").trim();
   if (!name) return;
-  const picks = [...benchSel].map(i => state.unseated[i]).filter(Boolean);
+  const picks = state.people.filter(p => benchSel.has(p.id));
   beginChange();
   const grp = createGroup(name);
-  for (const g of picks) g.gid = grp.id;
+  for (const p of picks) p.gid = grp.id;
   afterChange();
   showToast(`Grouped ${picks.length} guests as “${grp.name}”`);
+});
+
+// ---------- Custom sections ----------
+
+$("#btnCustomFixture").addEventListener("click", () => {
+  const name = (prompt("Name this section (e.g. “Booze cart”, “Photo booth”):") || "").trim();
+  if (!name) return;
+  const r = viewport.getBoundingClientRect();
+  const wx = clamp((r.width / 2 - view.x) / view.z + rand(-60, 60), 100, WORLD_W - 100);
+  const wy = clamp((r.height / 2 - view.y) / view.z + rand(-60, 60), 100, WORLD_H - 100);
+  beginChange();
+  const f = makeFixture("custom", Math.round(wx), Math.round(wy), name.slice(0, 40));
+  state.fixtures.push(f);
+  selected = { kind: "fixture", id: f.id };
+  afterChange();
 });
 
 // ---------- Auto-seat ----------
 
 function emptySeatCount(t) { return t.guests.filter(g => !g).length; }
 
-function seatIntoTable(t, guests) {
+function seatIntoTable(t, persons) {
   let gi = 0;
-  for (let i = 0; i < t.seats && gi < guests.length; i++) {
-    if (!t.guests[i]) t.guests[i] = guests[gi++];
+  for (let i = 0; i < t.seats && gi < persons.length; i++) {
+    if (!t.guests[i]) t.guests[i] = persons[gi++].id;
   }
-  const taken = new Set(guests.slice(0, gi));
-  state.unseated = state.unseated.filter(g => !taken.has(g));
   return gi;
 }
 
 $("#btnAutoSeat").addEventListener("click", () => {
-  if (!state.unseated.length) return;
+  const bench = unseatedPeople();
+  if (!bench.length) return;
   if (!state.tables.length) { showToast("Add a table first"); return; }
   beginChange();
 
   // 1) groups first — a group only gets seated if the whole group fits together
   const byGid = new Map();
-  for (const g of state.unseated) {
-    if (g.gid) {
-      if (!byGid.has(g.gid)) byGid.set(g.gid, []);
-      byGid.get(g.gid).push(g);
+  for (const p of bench) {
+    if (p.gid) {
+      if (!byGid.has(p.gid)) byGid.set(p.gid, []);
+      byGid.get(p.gid).push(p);
     }
   }
   const skippedGroups = [];
   for (const [gid, members] of byGid) {
-    // prefer a table where the group is already partly seated
     let target = state.tables.find(t =>
-      t.guests.some(g => g && g.gid === gid) && emptySeatCount(t) >= members.length);
+      t.guests.some(pid => pid && (personById(pid) || {}).gid === gid) &&
+      emptySeatCount(t) >= members.length);
     if (!target) {
       target = state.tables
         .filter(t => emptySeatCount(t) >= members.length)
@@ -1093,15 +1441,14 @@ $("#btnAutoSeat").addEventListener("click", () => {
   }
 
   // 2) ungrouped guests fill remaining seats table by table
-  const singles = state.unseated.filter(g => !g.gid);
-  for (const g of singles) {
+  for (const p of bench.filter(p => !p.gid)) {
     const t = state.tables.find(t => emptySeatCount(t) > 0);
     if (!t) break;
-    seatIntoTable(t, [g]);
+    seatIntoTable(t, [p]);
   }
 
   afterChange();
-  const left = state.unseated.length;
+  const left = unseatedPeople().length;
   if (skippedGroups.length) {
     const names = skippedGroups.map(id => (getGroup(id) || { name: "?" }).name).join(", ");
     showToast(`No single table fits: ${names} — ${left} guest${left === 1 ? "" : "s"} left unseated`);
@@ -1112,21 +1459,7 @@ $("#btnAutoSeat").addEventListener("click", () => {
   }
 });
 
-// ---------- Sidebar: add tables & fixtures ----------
-
-document.querySelectorAll(".shape-card").forEach(btn => {
-  btn.addEventListener("click", () => {
-    const shape = btn.dataset.shape;
-    const r = viewport.getBoundingClientRect();
-    const wx = clamp((r.width / 2 - view.x) / view.z + rand(-60, 60), 100, WORLD_W - 100);
-    const wy = clamp((r.height / 2 - view.y) / view.z + rand(-60, 60), 100, WORLD_H - 100);
-    beginChange();
-    const t = makeTable(shape, Math.round(wx), Math.round(wy));
-    state.tables.push(t);
-    selected = { kind: "table", id: t.id };
-    afterChange();
-  });
-});
+// ---------- Sidebar: add fixtures ----------
 
 document.querySelectorAll(".chip-btn[data-fixture]").forEach(btn => {
   btn.addEventListener("click", () => {
@@ -1147,9 +1480,11 @@ $("#btnUndo").addEventListener("click", undo);
 $("#btnRedo").addEventListener("click", redo);
 
 $("#btnClear").addEventListener("click", () => {
-  if (!confirm("Clear the whole chart? This removes all tables, guests and groups.")) return;
+  if (!confirm("Clear the whole chart? This removes all tables, guests and groups. (Your table presets are kept.)")) return;
   beginChange();
+  const presets = state.presets;
   state = emptyState();
+  state.presets = presets;
   selected = null;
   closeSeatPopover();
   afterChange();
@@ -1214,13 +1549,18 @@ $("#menuExportCsv").addEventListener("click", () => {
   closeDropdown();
   const rows = [["Table", "Seat", "Guest", "Child", "Dietary", "Group"]];
   const groupName = (gid) => (gid && (getGroup(gid) || {}).name) || "";
+  const seated = new Set();
   for (const t of state.tables) {
-    t.guests.forEach((g, i) => {
-      if (g) rows.push([t.name, String(i + 1), g.name, g.kid ? "yes" : "", g.diet, groupName(g.gid)]);
+    t.guests.forEach((pid, i) => {
+      const p = pid ? personById(pid) : null;
+      if (p) {
+        seated.add(p.id);
+        rows.push([t.name, String(i + 1), p.name, p.kid ? "yes" : "", p.diet, groupName(p.gid)]);
+      }
     });
   }
-  for (const g of state.unseated) {
-    rows.push(["Unassigned", "", g.name, g.kid ? "yes" : "", g.diet, groupName(g.gid)]);
+  for (const p of state.people) {
+    if (!seated.has(p.id)) rows.push(["Unassigned", "", p.name, p.kid ? "yes" : "", p.diet, groupName(p.gid)]);
   }
   const csv = rows.map(r => r.map(csvCell).join(",")).join("\r\n");
   download("wedding-guest-list.csv", csv, "text/csv");
@@ -1272,28 +1612,35 @@ function decodeState(str) {
 
 document.addEventListener("keydown", (e) => {
   const inField = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement && document.activeElement.tagName);
-  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") {
+  const mod = e.ctrlKey || e.metaKey;
+  if (mod && e.key.toLowerCase() === "z") {
     if (inField) return;
     e.preventDefault();
     e.shiftKey ? redo() : undo();
-  } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "y") {
+  } else if (mod && e.key.toLowerCase() === "y") {
     if (inField) return;
     e.preventDefault();
     redo();
+  } else if (mod && e.key.toLowerCase() === "c" && !inField && selected) {
+    if (getSelection().toString()) return; // don't hijack real text copying
+    e.preventDefault();
+    copySelected();
+  } else if (mod && e.key.toLowerCase() === "v" && !inField && clipboard) {
+    e.preventDefault();
+    pasteClipboard();
   } else if ((e.key === "Delete" || e.key === "Backspace") && selected && !inField) {
     e.preventDefault();
     beginChange();
     if (selected.kind === "table") {
-      const t = getTable(selected.id);
-      if (t) state.unseated.push(...t.guests.filter(Boolean));
-      state.tables = state.tables.filter(x => x.id !== selected.id);
+      state.tables = state.tables.filter(t => t.id !== selected.id); // guests return to the list
     } else {
       state.fixtures = state.fixtures.filter(f => f.id !== selected.id);
     }
     selected = null;
     afterChange();
   } else if (e.key === "Escape") {
-    if (!guestModal.hidden) closeGuestModal();
+    if (!presetModal.hidden) closePresetModal();
+    else if (!guestModal.hidden) closeGuestModal();
     else if (!pop.hidden) closeSeatPopover();
     else if (benchSel.size) { benchSel.clear(); renderBench(); renderWorld(); }
     else if (selected) { selected = null; render(); }
@@ -1327,6 +1674,7 @@ function boot() {
   }
 
   state = loaded || sampleState();
+  if (!state.presets.length) state.presets = defaultPresets();
   fitToView();
   render();
 }

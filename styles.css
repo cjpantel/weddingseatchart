@@ -291,6 +291,18 @@ body {
   border: 1px solid #98805f;
   color: #fff;
 }
+.fixture-custom {
+  background: #9aa88c;
+  border: 1px solid #86957a;
+  color: #fff;
+}
+
+.table-label {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  pointer-events: none;
+}
 
 /* ---------- Sidebar ---------- */
 
@@ -308,6 +320,7 @@ body {
   gap: 12px;
 }
 .shape-card {
+  position: relative;
   background: var(--card-bg);
   border: 1px solid var(--border);
   border-radius: 12px;
@@ -317,7 +330,41 @@ body {
   align-items: center;
   gap: 3px;
   cursor: pointer;
+  user-select: none;
   transition: box-shadow .15s, border-color .15s, transform .1s;
+}
+.pc-tools {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  display: none;
+  gap: 4px;
+}
+.shape-card:hover .pc-tools { display: flex; }
+.pc-btn {
+  width: 21px; height: 21px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  border-radius: 50%;
+  border: 1px solid var(--border);
+  background: #fff;
+  color: var(--muted);
+  cursor: pointer;
+}
+.pc-btn:hover { color: var(--green); border-color: var(--green); }
+.pc-btn.pc-x:hover { color: var(--danger); border-color: #e4b8b0; }
+
+.shape-card.add-card { border-style: dashed; color: var(--muted); }
+.shape-card.add-card:hover { color: var(--green); }
+.add-plus {
+  height: 44px;
+  display: flex;
+  align-items: center;
+  font-size: 30px;
+  font-weight: 300;
+  color: var(--green);
 }
 .shape-card:hover {
   border-color: var(--green);
@@ -551,6 +598,13 @@ body {
   border-color: var(--green);
   color: #fff;
 }
+.bench-chip.seated {
+  opacity: .48;
+  background: #efe9dc;
+  text-decoration: line-through;
+  text-decoration-color: rgba(51, 48, 42, .4);
+}
+.bench-chip.seated:hover { border-color: var(--border); opacity: .7; }
 .bench-chip .bx {
   border: 0;
   background: none;
@@ -673,6 +727,27 @@ body {
   gap: 8px;
   margin-top: 12px;
 }
+
+.form-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin-top: 10px;
+}
+.form-grid input, .form-grid select {
+  display: block;
+  width: 100%;
+  margin-top: 5px;
+  padding: 8px 10px;
+  font-size: 14px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: #fff;
+}
+.form-grid input:disabled { background: #f3efe6; color: #b0a68f; }
+.form-grid input:focus, .form-grid select:focus { outline: 2px solid rgba(47, 111, 95, .35); }
+
+.ep-flip { display: inline-flex; gap: 6px; }
 
 /* ---------- Toast ---------- */
 

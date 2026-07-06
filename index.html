@@ -71,34 +71,18 @@
   </div>
 
   <aside class="sidebar">
-    <div class="shape-grid">
-      <button class="shape-card" data-shape="round">
-        <svg viewBox="0 0 56 44"><circle cx="28" cy="22" r="17" fill="none" stroke="#2f6f5f" stroke-width="2.5"/></svg>
-        <strong>Round</strong><small>8 seats</small>
-      </button>
-      <button class="shape-card" data-shape="long">
-        <svg viewBox="0 0 56 44"><rect x="8" y="12" width="40" height="20" rx="3" fill="none" stroke="#2f6f5f" stroke-width="2.5"/></svg>
-        <strong>Long</strong><small>Banquet · 8 seats</small>
-      </button>
-      <button class="shape-card" data-shape="square">
-        <svg viewBox="0 0 56 44"><rect x="13" y="7" width="30" height="30" rx="4" fill="none" stroke="#2f6f5f" stroke-width="2.5"/></svg>
-        <strong>Square</strong><small>4 seats</small>
-      </button>
-      <button class="shape-card" data-shape="oval">
-        <svg viewBox="0 0 56 44"><ellipse cx="28" cy="22" rx="20" ry="12" fill="none" stroke="#2f6f5f" stroke-width="2.5"/></svg>
-        <strong>Oval</strong><small>8 seats</small>
-      </button>
-    </div>
+    <div class="shape-grid" id="presetGrid"></div>
 
     <div class="fixture-row">
       <span class="fixture-row-label">Venue:</span>
       <button class="chip-btn" data-fixture="dance">Dance Floor</button>
       <button class="chip-btn" data-fixture="dj">DJ Booth</button>
       <button class="chip-btn" data-fixture="bar">Bar</button>
+      <button class="chip-btn" id="btnCustomFixture" title="Add a custom section, e.g. photo booth">+ Custom</button>
     </div>
 
-    <h2 class="sidebar-heading">Guests · <span id="benchCount">0</span> unseated</h2>
-    <p class="sidebar-hint">Select guests, then click an empty seat to place them</p>
+    <h2 class="sidebar-heading">Guests · <span id="benchCount">0 unseated</span></h2>
+    <p class="sidebar-hint">Select available guests, then click an empty seat to place them. Greyed-out guests are already seated.</p>
     <div class="bench-actions">
       <button class="btn btn-sm" id="btnPasteList">Paste guest list</button>
       <button class="btn btn-sm" id="btnAutoSeat">Auto-seat</button>
@@ -142,6 +126,40 @@
   </div>
 </div>
 <datalist id="benchNames"></datalist>
+
+<div class="modal-overlay" id="presetModal" hidden>
+  <div class="modal">
+    <h3 id="presetModalTitle">New table preset</h3>
+    <p>Presets appear as cards at the top of the sidebar — click one to drop
+       that table onto the floor.</p>
+    <label class="pop-field">Preset name
+      <input type="text" id="prName" maxlength="30" placeholder="e.g. Sweetheart table" autocomplete="off">
+    </label>
+    <div class="form-grid">
+      <label class="pop-field">Shape
+        <select id="prShape">
+          <option value="round">Round</option>
+          <option value="long">Rectangle</option>
+          <option value="square">Square</option>
+          <option value="oval">Oval</option>
+        </select>
+      </label>
+      <label class="pop-field">Seats
+        <input type="number" id="prSeats" min="1" max="20" step="1" value="8">
+      </label>
+      <label class="pop-field"><span id="prWLabel">Width (ft)</span>
+        <input type="number" id="prW" min="2" max="30" step="0.5" value="8">
+      </label>
+      <label class="pop-field">Depth (ft)
+        <input type="number" id="prH" min="2" max="30" step="0.5" value="3">
+      </label>
+    </div>
+    <div class="modal-actions">
+      <button class="btn" id="prCancel">Cancel</button>
+      <button class="btn btn-primary" id="prSave">Save preset</button>
+    </div>
+  </div>
+</div>
 
 <div class="modal-overlay" id="guestModal" hidden>
   <div class="modal">
